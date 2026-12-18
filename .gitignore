@@ -1,6 +1,0 @@
-.env*
-__pycache__/
-research/
-*.zip
-*.rar
-result*.json
