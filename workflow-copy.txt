@@ -1,0 +1,57 @@
+name: ETH v4
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        type: choice
+        default: analysis
+        options: [analysis, auto, signal, price, status, news, performance, 15m, 30m, 1h, 4h, 12h, 1d, 1w, connect, disconnect]
+  schedule:
+    - cron: '2,22,47 0,4,8,12,16,20 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: eth-v4-${{ inputs.command || 'auto' }}
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      COMMAND: ${{ inputs.command || 'auto' }}
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - id: check
+        run: |
+          python3 - <<'PY'
+          import os,time,ledger
+          if os.environ['COMMAND']!='auto' or ledger.due(int(time.time()//14400)*14400):
+              print('run=yes',file=open(os.environ['GITHUB_OUTPUT'],'a'))
+          PY
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.run == 'yes'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - if: steps.check.outputs.run == 'yes'
+        run: python -m pip install -q -r requirements.txt
+      - if: steps.check.outputs.run == 'yes'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          HOOK_SECRET: ${{ secrets.HOOK_SECRET }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+        run: python bot.py --send
+      - if: steps.check.outputs.run == 'yes' && env.COMMAND == 'auto'
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git add eth4-ledger.jsonl
+          git diff --cached --quiet && exit 0
+          git commit -m "Record v4 scheduled forecast"
+          git pull --rebase
+          git push
